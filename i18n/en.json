@@ -1,0 +1,175 @@
+{
+  "title": "Net watch",
+  "tooltip.offline": "Net watch isn't running",
+  "tooltip.disconnected": "Waiting for OpenSnitch",
+  "tooltip.learning": "Learning what's normal: %1 left",
+  "tooltip.new": {
+    "one": "%1 new destination",
+    "other": "%1 new destinations"
+  },
+  "tooltip.bad": {
+    "one": "%1 connection to check",
+    "other": "%1 connections to check"
+  },
+  "tooltip.apps": {
+    "one": "%1 app online in the last 15 min",
+    "other": "%1 apps online in the last 15 min"
+  },
+  "tooltip.paused": "Blocking is paused",
+  "tooltip.hint": "Click for details",
+  "hero.offline": "The netwatch service isn't running",
+  "hero.disconnected": "Waiting for OpenSnitch to connect",
+  "hero.learning": "Learning what's normal · %1 left",
+  "hero.apps": {
+    "one": "%1 app talked in the last 15 min",
+    "other": "%1 apps talked in the last 15 min"
+  },
+  "tab.activity": "Activity",
+  "tab.new": "New",
+  "tab.listening": "Listening",
+  "tab.blocked": "Blocked",
+  "loading": "Loading…",
+  "activity.empty": "No connections in the last 15 minutes.",
+  "activity.anywhere": "goes anywhere",
+  "activity.newApp": "new app",
+  "activity.more": {
+    "one": "and %1 more place",
+    "other": "and %1 more places"
+  },
+  "activity.blocked": "blocked",
+  "action.trust": "Trust this destination",
+  "action.trustApp": "Trust this app anywhere",
+  "action.seenAll": "Mark all seen",
+  "action.ask": "Ask Claude about this",
+  "action.block": "Block this app from reaching here",
+  "action.blocked": "Blocked. Click to unblock.",
+  "action.blockPending": "Blocking: waiting for OpenSnitch. Click to undo.",
+  "action.blockPaused": "Blocked, but blocking is paused. Click to unblock.",
+  "action.blockError": "OpenSnitch refused this block. Click to remove it.",
+  "action.unblock": "Unblock",
+  "blocked.count": {
+    "one": "%1 block",
+    "other": "%1 blocks"
+  },
+  "blocked.paused": "Blocking is paused: everything gets through",
+  "blocked.pause": "Pause all",
+  "blocked.pauseHint": "Let everything through until you resume. The blocks stay saved.",
+  "blocked.resume": "Resume",
+  "blocked.resumeHint": "Turn the blocks back on",
+  "blocked.empty": "Nothing is blocked. The block button on a connection stops that app from reaching that place.",
+  "blocked.every": "every %1 program",
+  "blocked.hits": {
+    "one": "stopped %1 time",
+    "other": "stopped %1 times"
+  },
+  "blocked.last": "last %1",
+  "blocked.noHits": "nothing stopped yet",
+  "blocked.added": "added %1",
+  "blocked.pending": "waiting for OpenSnitch",
+  "blocked.error": "OpenSnitch refused this block",
+  "verdict.asking": "Asking Claude…",
+  "verdict.said": "Claude: %1",
+  "verdict.digIn": "Dig in",
+  "verdict.digInHint": "Talk it through with Claude in a terminal. It starts in plan mode, so nothing gets changed.",
+  "verdict.error.missing": "Claude Code isn't installed",
+  "verdict.error.auth": "Claude isn't signed in",
+  "verdict.error.quota": "Claude's usage limit is reached",
+  "verdict.error.timeout": "Claude took too long to answer",
+  "verdict.error.busy": "Claude is already looking at two others. Try again in a moment.",
+  "verdict.error.hourly": "Too many questions this hour. Try again later.",
+  "verdict.error.gone": "That connection is no longer in the list",
+  "verdict.error.failed": "Claude couldn't answer",
+  "new.count": {
+    "one": "%1 new destination",
+    "other": "%1 new destinations"
+  },
+  "new.emptyLearning": "Still learning what's normal (%1 left). After that, places an app has never connected to before show up here.",
+  "new.empty": "Nothing new. Places an app has never connected to before show up here.",
+  "new.firstSeen": "first seen %1",
+  "new.times": {
+    "one": "%1 time",
+    "other": "%1 times"
+  },
+  "new.blocked": "blocked",
+  "listed.spamhaus": "on Spamhaus's list of criminal networks",
+  "listed.et": "on Emerging Threats' list of compromised hosts",
+  "listed.hagezi": "on a list of malware, phishing and scam sites",
+  "question.new": "New program going online",
+  "question.listed": "Going somewhere on a known-bad list",
+  "question.allow": "Allow",
+  "question.allowHint": "Let it through and remember this place is OK for it",
+  "question.block": "Block",
+  "question.blockHint": "Refuse this place, now and from now on",
+  "question.ask": "Ask Claude",
+  "question.askHint": "A one-line verdict on this connection",
+  "question.later": "Decide later",
+  "question.laterHint": "Let it through for now. It stays in the New tab.",
+  "question.countdown": "Lets it through in %1 s",
+  "question.waiting": {
+    "one": "%1 more waiting",
+    "other": "%1 more waiting"
+  },
+  "ask.waiting": "Will ask before a new program goes online, starting in %1.",
+  "ask.on": "Asks before a new program goes online, except official signed packages and programs from a folder you trust. No answer lets it through.",
+  "ask.off": "Doesn't ask before new programs go online.",
+  "ask.startNow": "Start now",
+  "ask.turnOff": "Turn off",
+  "ask.turnOn": "Turn on",
+  "ask.hint": "A card asks when a program goes online for the first time, or when anything heads somewhere on a known-bad list. The program waits while you decide. Never over a fullscreen window. Programs from official signed packages start without asking, and so do new ones from a folder where you've allowed two programs before.",
+  "feeds.updated": "Checked against known-bad lists from Spamhaus, Emerging Threats and HaGeZi, updated %1.",
+  "feeds.loading": "Downloading the known-bad lists…",
+  "feeds.failed": "Couldn't update the known-bad lists, so the copies from %1 are in use.",
+  "feeds.failedEmpty": "Couldn't download the known-bad lists. Trying again within the hour.",
+  "feeds.off": "List updates are off. Connections are still checked against the copies already here.",
+  "feeds.offEmpty": "Known-bad lists are off.",
+  "feeds.turnOff": "Turn off",
+  "feeds.turnOn": "Turn on",
+  "feeds.hint": "The lists are downloaded whole, about once a day, and checked on this PC. Nothing about your connections is sent.",
+  "odd.deleted": "its program file was deleted",
+  "odd.tmp": "runs from a temporary folder",
+  "odd.downloads": "runs from Downloads",
+  "listen.open": "Open to anyone",
+  "listen.limited": "Allowed from %1",
+  "listen.network": "On the network",
+  "listen.blocked": "Firewall blocks it",
+  "listen.tailnet": "Tailnet only",
+  "listen.containers": "Docker containers only",
+  "listen.local": "This PC only",
+  "listen.showLocal": {
+    "one": "Show %1 port only this PC can reach",
+    "other": "Show %1 ports only this PC can reach"
+  },
+  "listen.hideLocal": "Hide ports only this PC can reach",
+  "listen.empty": "Nothing is listening.",
+  "ago.now": "just now",
+  "ago.min": {
+    "one": "%1 min ago",
+    "other": "%1 min ago"
+  },
+  "ago.hour": {
+    "one": "%1 h ago",
+    "other": "%1 h ago"
+  },
+  "ago.day": {
+    "one": "%1 day ago",
+    "other": "%1 days ago"
+  },
+  "span.day": {
+    "one": "%1 day",
+    "other": "%1 days"
+  },
+  "span.hour": {
+    "one": "%1 hour",
+    "other": "%1 hours"
+  },
+  "span.min": {
+    "one": "%1 minute",
+    "other": "%1 minutes"
+  },
+  "ask.quiet": "Quiet: no cards for %1 more. New programs wait in the New tab.",
+  "ask.endQuiet": "End quiet",
+  "question.quiet": "Quiet for 1 h",
+  "question.quietHint": "No cards for an hour. New programs go online and wait in the New tab.",
+  "where.signed": "signed package",
+  "where.folder": "folder you trust"
+}

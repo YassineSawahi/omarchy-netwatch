@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.yassinesawahi.netwatch",
+  "name": "Net watch",
+  "version": "1.0.0",
+  "author": "Yassine Sawahi",
+  "homepage": "https://github.com/YassineSawahi/omarchy-netwatch",
+  "license": "MIT",
+  "description": "Which app connects to where: a shield in the bar fed by OpenSnitch, with recent activity, new destinations and listening ports",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Net watch",
+    "description": "Shield that shows which apps talk to the internet and flags places an app has never connected to before",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "schema": []
+  }
+}

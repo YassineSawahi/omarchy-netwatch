@@ -1,0 +1,4 @@
+#!/bin/sh
+# System Python on purpose: grpcio comes from pacman, and the mise python3 on
+# PATH doesn't have it.
+exec /usr/bin/python3 -I "$(dirname "$(readlink -f "$0")")/netwatch.py" "$@"
