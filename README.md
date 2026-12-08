@@ -1,4 +1,4 @@
-# Net watch for Omarchy
+# Connection Guard for Omarchy
 
 Which app connects to where, in the Omarchy bar. A shield shows whether
 anything needs a look; its panel lists what each app talked to in the last
@@ -8,10 +8,10 @@ first time, a card asks you about it while the program waits, and Claude can
 tell you in one line what a connection probably is.
 
 [OpenSnitch](https://github.com/evilsocket/opensnitch) does the watching and
-the blocking. Net watch is its user interface, in place of OpenSnitch's own
-window.
+the blocking. Connection Guard is its user interface, in place of OpenSnitch's own
+window. Its plugin ID, service and files go by its working name, `netwatch`.
 
-![Net watch: the panel's Activity tab, and two question cards](preview.png)
+![Connection Guard: the panel's Activity tab, and two question cards](preview.png)
 
 ## What it does
 
@@ -23,7 +23,7 @@ window.
   when. Programs started by an interpreter are told apart by their script
   (`python3: backup.py`), and Docker containers are apps of their own
   (`billing-web-1: curl`, with the image).
-- **New**: places an app has never connected to before, once Net watch has
+- **New**: places an app has never connected to before, once Connection Guard has
   spent 3 days learning what's normal on your PC. Trust one place, trust an
   app to go anywhere, or mark everything seen. Untouched items count as normal
   after a week, except those that look wrong.
@@ -70,11 +70,11 @@ omarchy plugin add https://github.com/YassineSawahi/omarchy-netwatch --enable
 
 `install.sh` asks for your password once, then:
 
-1. Points OpenSnitch at Net watch (`backend/opensnitch_setup.py apply`, as
+1. Points OpenSnitch at Connection Guard (`backend/opensnitch_setup.py apply`, as
    root). In `/etc/opensnitchd/default-config.json`, the UI socket moves to
-   Net watch's private folder in `/run/user/<you>/`, and `DefaultAction` is
+   Connection Guard's private folder in `/run/user/<you>/`, and `DefaultAction` is
    set to `allow`: anything no rule covers gets through, so nothing stalls
-   while Net watch isn't running. OpenSnitch is enabled at boot and restarted.
+   while Connection Guard isn't running. OpenSnitch is enabled at boot and restarted.
    Each file is copied beside itself as `*.netwatch-orig` first.
 2. If Docker is installed (or with `--docker`), adds two rules to
    `/etc/opensnitchd/system-fw.json` that hand new connections leaving Docker
@@ -83,11 +83,11 @@ omarchy plugin add https://github.com/YassineSawahi/omarchy-netwatch --enable
    running containers (read-only), which needs you in the `docker` group.
 3. Writes and starts `~/.config/systemd/user/omarchy-netwatch.service`.
 
-For the first 3 days Net watch learns what's normal: no cards, nothing in the
+For the first 3 days Connection Guard learns what's normal: no cards, nothing in the
 New tab. **Start now** at the bottom of the New tab turns the cards on sooner.
 
 OpenSnitch also ships its own window, `opensnitch-ui`. Don't run it alongside
-Net watch.
+Connection Guard.
 
 ### Dependencies
 
@@ -111,7 +111,7 @@ The service uses `/usr/bin/python3` and its standard library, plus gRPC.
 - **Ask Claude** sends Claude the facts about one connection: the app's name
   and path, the package it comes from, which user runs it, the destination's
   names and addresses, the ports, the network owner, when it was first seen,
-  and what Net watch found odd. Never the program's arguments, which can hold
+  and what Connection Guard found odd. Never the program's arguments, which can hold
   passwords or tokens. For containers, only the last part of the image name,
   without the registry or account. 40 questions an hour at most.
 - **Records** stay in `~/.local/state/io.github.yassinesawahi.netwatch/`
@@ -130,12 +130,12 @@ widget talks to it over a second socket, one JSON object per line.
   answer is always "allow, this once", except while a card is up: then the
   program gets a temporary rule that drops its packets for 60 seconds, so it
   retries quietly the way it would on a slow network. Answering lifts the
-  hold. OpenSnitch removes it by itself if Net watch goes away.
+  hold. OpenSnitch removes it by itself if Connection Guard goes away.
 - **Blocks** are OpenSnitch rules named `netwatch-block-<id>` (reject, so the
   app fails at once instead of hanging), matched by program path and
   destination: a site and its subdomains, a network, or an address. A
   container's block also matches its addresses and follows it when it's
-  recreated. Net watch's database is the record: each time OpenSnitch
+  recreated. Connection Guard's database is the record: each time OpenSnitch
   connects, its `netwatch-block-*` rules are made to match.
 - **Lists** are built into two small SQLite databases in a child process, so
   the service stays small (about 30 MB).
@@ -178,7 +178,7 @@ omarchy plugin remove io.github.yassinesawahi.netwatch
 ```
 
 `uninstall.sh` stops the service, puts OpenSnitch's settings back from the
-`*.netwatch-orig` copies and deletes Net watch's block rules. Your records
+`*.netwatch-orig` copies and deletes Connection Guard's block rules. Your records
 stay until you delete `~/.local/state/io.github.yassinesawahi.netwatch`.
 
 ## License

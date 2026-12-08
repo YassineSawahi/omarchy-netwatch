@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "io.github.yassinesawahi.netwatch",
-  "name": "Net watch",
+  "name": "Connection Guard",
   "version": "1.0.0",
   "author": "Yassine Sawahi",
   "homepage": "https://github.com/YassineSawahi/omarchy-netwatch",
@@ -14,7 +14,7 @@
     "barWidget": "BarWidget.qml"
   },
   "barWidget": {
-    "displayName": "Net watch",
+    "displayName": "Connection Guard",
     "description": "Shield that shows which apps talk to the internet and flags places an app has never connected to before",
     "category": "System",
     "allowMultiple": false,

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Set up Net watch: OpenSnitch reports to it, and its service runs with your session.
+# Set up Connection Guard: OpenSnitch reports to it, and its service runs with your session.
 #
 #   install.sh              containers included if Docker is installed
 #   install.sh --docker     include Docker containers
@@ -31,13 +31,13 @@ if ((${#missing[@]})); then
   exit 1
 fi
 
-# 1. OpenSnitch reports to Net watch (root)
+# 1. OpenSnitch reports to Connection Guard (root)
 cmd=(/usr/bin/python3 -I "$here/backend/opensnitch_setup.py" apply)
 [[ $docker == yes ]] && cmd+=(--docker)
 if [[ -t 0 ]]; then
   sudo "${cmd[@]}"
 else
-  omarchy-shell -q omarchy.polkit expect "${cmd[*]}" "Net watch needs OpenSnitch to report connections to it" 2>/dev/null || true
+  omarchy-shell -q omarchy.polkit expect "${cmd[*]}" "Connection Guard needs OpenSnitch to report connections to it" 2>/dev/null || true
   pkexec "${cmd[@]}"
 fi
 
@@ -45,7 +45,7 @@ fi
 mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 cat >"${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$unit" <<EOF
 [Unit]
-Description=Net watch: which app connects where (OpenSnitch UI for the Omarchy bar)
+Description=Connection Guard: which app connects where (OpenSnitch UI for the Omarchy bar)
 After=graphical-session.target
 
 [Service]
@@ -65,7 +65,7 @@ systemctl --user daemon-reload
 systemctl --user enable "$unit"
 systemctl --user restart "$unit"
 
-echo "Net watch is running. Open the shield in the bar; the first 3 days it learns what's normal here."
+echo "Connection Guard is running. Open the shield in the bar; the first 3 days it learns what's normal here."
 if [[ $docker == yes ]] && ! id -nG | grep -qw docker; then
-  echo "Note: to name containers, Net watch reads Docker's list; that needs you in the docker group." >&2
+  echo "Note: to name containers, Connection Guard reads Docker's list; that needs you in the docker group." >&2
 fi

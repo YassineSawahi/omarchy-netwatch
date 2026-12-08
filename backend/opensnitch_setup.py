@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""Make Net watch OpenSnitch's UI, or put OpenSnitch back as it was.
+"""Make Connection Guard OpenSnitch's UI, or put OpenSnitch back as it was.
 
 Runs as root, through pkexec or sudo (install.sh and uninstall.sh call it):
 
-    opensnitch_setup.py apply [--docker]   point opensnitchd at Net watch
+    opensnitch_setup.py apply [--docker]   point opensnitchd at Connection Guard
     opensnitch_setup.py restore            undo everything apply did
 
 apply touches only /etc/opensnitchd:
-  - default-config.json: the UI socket moves to Net watch's private folder,
+  - default-config.json: the UI socket moves to Connection Guard's private folder,
     /run/user/<you>/io.github.yassinesawahi.netwatch/osui.sock, and anything
     no rule covers is allowed (DefaultAction allow), so nothing stalls while
-    Net watch isn't running. With --docker, InterceptUnknown is turned on.
+    Connection Guard isn't running. With --docker, InterceptUnknown is turned on.
   - system-fw.json, only with --docker: two forward-chain rules hand new
     connections leaving Docker networks to OpenSnitch, so containers show up.
   - opensnitchd is enabled at boot and restarted.
 The first time, each file is copied beside itself as *.netwatch-orig.
 
-restore puts those copies back, deletes the rules Net watch made (blocks and
+restore puts those copies back, deletes the rules Connection Guard made (blocks and
 temporary holds, rules/netwatch-*.json) and restarts opensnitchd.
 """
 
@@ -151,7 +151,7 @@ def apply(docker):
         sys.exit("%s is missing; containers can't be added." % FIREWALL)
     systemctl("enable", "opensnitchd.service")
     systemctl("restart", "opensnitchd.service")   # a reload can miss a firewall change
-    print("OpenSnitch now reports to Net watch%s." % (", containers included" if docker else ""))
+    print("OpenSnitch now reports to Connection Guard%s." % (", containers included" if docker else ""))
 
 
 def restore():
@@ -170,7 +170,7 @@ def restore():
                 os.unlink(os.path.join(RULES, name))
     if subprocess.run(["systemctl", "is-active", "--quiet", "opensnitchd.service"]).returncode == 0:
         systemctl("restart", "opensnitchd.service")
-    print("OpenSnitch is back to its own settings; Net watch's rules are gone.")
+    print("OpenSnitch is back to its own settings; Connection Guard's rules are gone.")
 
 
 def main(argv):

@@ -1,6 +1,6 @@
 {
-  "title": "Net watch",
-  "tooltip.offline": "Net watch isn't running",
+  "title": "Connection Guard",
+  "tooltip.offline": "Connection Guard isn't running",
   "tooltip.disconnected": "Waiting for OpenSnitch",
   "tooltip.learning": "Learning what's normal: %1 left",
   "tooltip.new": {
@@ -17,7 +17,7 @@
   },
   "tooltip.paused": "Blocking is paused",
   "tooltip.hint": "Click for details",
-  "hero.offline": "The netwatch service isn't running",
+  "hero.offline": "Connection Guard's service isn't running",
   "hero.disconnected": "Waiting for OpenSnitch to connect",
   "hero.learning": "Learning what's normal · %1 left",
   "hero.apps": {

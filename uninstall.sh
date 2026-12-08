@@ -1,6 +1,6 @@
 #!/bin/bash
 # Undo install.sh: stop the service, put OpenSnitch back as it was and delete
-# the block rules Net watch made. Net watch's own records stay in
+# the block rules Connection Guard made. Connection Guard's own records stay in
 # ~/.local/state/io.github.yassinesawahi.netwatch until you delete them.
 #
 #   uninstall.sh            OpenSnitch keeps running, with its own settings back
@@ -30,11 +30,11 @@ run_root() {
   fi
 }
 
-reason="Net watch is putting OpenSnitch back as it was"
+reason="Connection Guard is putting OpenSnitch back as it was"
 run_root /usr/bin/python3 -I "$here/backend/opensnitch_setup.py" restore
 if [[ $stop == yes ]]; then
-  reason="Net watch is stopping OpenSnitch"
+  reason="Connection Guard is stopping OpenSnitch"
   run_root systemctl disable --now opensnitchd.service
 fi
 
-echo "Net watch is off. Its records are in ${XDG_STATE_HOME:-$HOME/.local/state}/io.github.yassinesawahi.netwatch"
+echo "Connection Guard is off. Its records are in ${XDG_STATE_HOME:-$HOME/.local/state}/io.github.yassinesawahi.netwatch"

@@ -6,7 +6,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Net watch: which app connects to where.
+// Connection Guard: which app connects to where.
 //
 // OpenSnitch's daemon sees every new connection on this PC and reports it to
 // netwatch (backend/netwatch.py), a small user service. This widget keeps one
