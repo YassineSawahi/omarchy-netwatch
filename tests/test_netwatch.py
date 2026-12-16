@@ -1060,18 +1060,18 @@ class Containers(unittest.TestCase):
     def test_an_address_that_just_came_up_is_this_pcs(self):
         # At boot: the list was read a moment ago, and the network came up right after.
         self.svc.local_ips_at = time.time()
-        self.addresses.add("172.23.9.4")
-        self.svc.record(time.time(), from_container(ip="172.23.9.4", path="/usr/bin/NetworkManager"), "allow")
+        self.addresses.add("10.89.0.1")
+        self.svc.record(time.time(), from_container(ip="10.89.0.1", path="/usr/bin/NetworkManager"), "allow")
         self.assertEqual([a.container for a in self.svc.apps.values()], [""])
 
     def test_an_address_that_just_went_was_this_pcs(self):
-        self.addresses.add("172.23.9.4")
+        self.addresses.add("10.89.0.1")
         self.svc.read_local_ips(time.time())
-        self.addresses.discard("172.23.9.4")
+        self.addresses.discard("10.89.0.1")
         self.svc.read_local_ips(time.time())
-        late = from_container(ip="172.23.9.4")
+        late = from_container(ip="10.89.0.1")
         self.assertFalse(self.svc.forwarded(late))
-        self.svc.gone_ips["172.23.9.4"] -= nw.IPS_GRACE + 1
+        self.svc.gone_ips["10.89.0.1"] -= nw.IPS_GRACE + 1
         self.assertTrue(self.svc.forwarded(late))
 
     def test_a_containers_address_is_not_looked_up_for_every_connection(self):
