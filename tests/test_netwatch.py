@@ -1057,6 +1057,92 @@ class Containers(unittest.TestCase):
         self.assertEqual([a.container for a in self.svc.apps.values()], ["", ""])
         self.assertEqual(sorted(a.name for a in self.svc.apps.values()), ["Google Chrome", "avahi-daemon"])
 
+    def test_an_address_that_just_came_up_is_this_pcs(self):
+        # At boot: the list was read a moment ago, and the network came up right after.
+        self.svc.local_ips_at = time.time()
+        self.addresses.add("172.23.9.4")
+        self.svc.record(time.time(), from_container(ip="172.23.9.4", path="/usr/bin/NetworkManager"), "allow")
+        self.assertEqual([a.container for a in self.svc.apps.values()], [""])
+
+    def test_an_address_that_just_went_was_this_pcs(self):
+        self.addresses.add("172.23.9.4")
+        self.svc.read_local_ips(time.time())
+        self.addresses.discard("172.23.9.4")
+        self.svc.read_local_ips(time.time())
+        late = from_container(ip="172.23.9.4")
+        self.assertFalse(self.svc.forwarded(late))
+        self.svc.gone_ips["172.23.9.4"] -= nw.IPS_GRACE + 1
+        self.assertTrue(self.svc.forwarded(late))
+
+    def test_a_containers_address_is_not_looked_up_for_every_connection(self):
+        looks = []
+        nw.local_addresses = lambda: looks.append(1) or set(self.addresses)
+        for _ in range(50):
+            self.assertTrue(self.svc.forwarded(from_container(ip="172.30.0.9")))   # no container known there
+            self.assertTrue(self.svc.forwarded(from_container()))
+        self.assertEqual(len(looks), 1)
+
+    def started(self, letter, name, image, ip):
+        self.listing.append({"Id": letter * 64, "Names": ["/" + name], "Image": image,
+                             "NetworkSettings": {"Networks": {"n": {"IPAddress": ip}}}})
+        self.refresh()
+
+    def test_trust_goes_to_the_next_container_of_an_image(self):
+        ip = "172.30.0.9"
+        for letter, name, path in (("c", "run_one", "/usr/bin/curl"), ("d", "run_two", "/usr/bin/wget")):
+            self.started(letter, name, "example/builder:dev", ip)
+            self.svc.record(time.time(), from_container(ip=ip, path=path), "allow")
+            self.svc.trust_pair(list(self.svc.pairs_by_id)[-1])
+            self.listing.pop()
+        self.started("e", "run_three", "example/builder:dev", ip)
+        c = from_container(ip=ip, path="/usr/bin/git", host="example.org")
+        self.assertEqual(self.svc.folder_for(c, "run_three"), "image:example/builder:dev")
+        self.assertEqual(asyncio.run(self.svc.approval_for(c)), "folder")
+        self.svc.record(time.time(), c, "allow")
+        self.assertEqual(list(self.svc.pairs.values())[-1].state, "known")
+        # a known-bad place is flagged all the same
+        self.svc.feeds.listed = lambda host, ip: "hagezi" if host == "bad.example.net" else ""
+        self.svc.warn = lambda app, pair: None
+        self.svc.record(time.time(), from_container(ip=ip, path="/usr/bin/git", host="bad.example.net"), "allow")
+        self.assertEqual([i["dest"] for i in self.svc.view_new()["items"]], ["example.net"])
+        # another image, or one with no name to go by, starts from nothing
+        self.listing.pop()
+        self.started("f", "other", "example/other:dev", ip)
+        self.assertEqual(asyncio.run(self.svc.approval_for(from_container(ip=ip, path="/usr/bin/nc"))), "")
+        self.listing.pop()
+        self.started("9", "bare", "0123456789ab", ip)
+        self.assertEqual(self.svc.folder_for(c, "bare"), "container:bare")
+
+    def test_an_address_never_collects_trust(self):
+        for path in ("/usr/bin/curl", "/usr/bin/wget"):
+            self.svc.record(time.time(), from_container(ip="172.30.0.9", path=path), "allow")
+            self.svc.trust_pair(list(self.svc.pairs_by_id)[-1])
+        self.assertEqual({a.folder for a in self.svc.apps.values()}, {""})
+        self.assertEqual(asyncio.run(self.svc.approval_for(from_container(ip="172.30.0.9", path="/usr/bin/git"))), "")
+
+    def test_trust_an_address_collected_before_is_taken_back(self):
+        for path in ("/usr/bin/curl", "/usr/bin/git"):
+            self.svc.record(time.time(), from_container(ip="172.30.0.9", path=path), "allow")
+        for app, approved in zip(self.svc.apps.values(), ("you", "folder")):
+            app.folder, app.approved, app.dirty = "container:container at 172.30.0.9", approved, True
+        self.svc.flush()
+        self.svc.db.close()
+        self.svc = nw.Netwatch(PB)
+        self.assertEqual([(a.folder, a.approved) for a in self.svc.apps.values()], [("", "you"), ("", "")])
+
+    def test_unnamed_containers_are_forgotten_after_a_day(self):
+        for path in ("/usr/bin/curl", "/usr/bin/wget"):
+            self.svc.record(time.time(), from_container(ip="172.30.0.9", path=path), "allow")
+        self.svc.record(time.time(), from_container(), "allow")
+        curl, wget, named = self.svc.apps.values()
+        self.assertEqual(self.svc.block(wget.id, "example.com"), "")
+        self.svc.prune()
+        self.assertEqual(len(self.svc.apps), 3)   # seen today
+        for app in (curl, wget, named):
+            app.last_seen -= nw.UNNAMED_KEEP_SECONDS + 60
+        self.svc.prune()
+        self.assertEqual(list(self.svc.apps.values()), [wget, named])   # one is blocked, one has a name
+
     def test_local_addresses_include_loopback(self):
         self.assertIn("127.0.0.1", self.saved[2]())
         self.assertEqual(nw.container_id(-1), "")
@@ -1283,6 +1369,70 @@ class Calmer(unittest.TestCase):
         self.assertEqual(pairs["plainsite.com"].state, "known")
         shown = sorted(i["dest"] for i in self.svc.view_new()["items"])
         self.assertEqual(shown, ["badsite.com", "example.org", "freshsite.com", "oddsite.com"])
+
+    def new_dests(self):
+        return sorted(i["dest"] for i in self.svc.view_new()["items"] if i["dest"] != "example.org")
+
+    def test_what_stays_on_this_pc_is_not_new(self):
+        now = time.time()
+        for c in (conn(host="", ip="127.0.0.1", port=8069), conn(host="localhost", ip="127.0.0.1"),
+                  conn(host="", ip="224.0.0.251", port=5353), conn(host="", ip="ff02::fb", port=5353),
+                  conn(host="", ip="255.255.255.255", port=1716),
+                  conn(path=nw.DOCKER_PROXY, host="", ip="172.30.0.9", port=8069)):
+            self.svc.record(now, c, "allow")
+        self.assertEqual(self.new_dests(), [])
+        self.assertIn("this PC", [p.dest for p in self.svc.pairs.values()])   # kept, and in Activity
+        # but not: a device on the network, docker-proxy going out, a name that answers "this PC"
+        self.svc.record(now, conn(host="", ip="172.30.0.9"), "allow")
+        self.svc.record(now, conn(path=nw.DOCKER_PROXY, host="", ip="9.9.9.9"), "allow")
+        self.svc.record(now, conn(host="rebind.example.net", ip="127.0.0.1"), "allow")
+        self.assertEqual(self.new_dests(), [nw.dest_of("", "172.30.0.9"), "9.9.9.0/24", "example.net"])
+
+    def test_an_odd_program_is_flagged_even_for_this_pc(self):
+        self.svc.warn = lambda app, pair: None
+        self.svc.record(time.time(), conn(path="/tmp/x", host="", ip="127.0.0.1"), "allow")
+        self.assertEqual(self.new_dests(), ["this PC"])
+
+    def play(self, *addresses, host=""):
+        for ip in addresses:
+            self.svc.record(time.time(), conn(path="/opt/game/game", host=host, ip=ip, port=15000), "allow")
+
+    def test_a_games_servers_stop_being_new(self):
+        self.svc.warn = lambda app, pair: None
+        self.svc.feeds.owner = lambda ip: ("Elsewhere", 2) if ip.startswith("9.") else ("Cloud", 1)
+        servers = ["8.8.%d.1" % i for i in range(1, 8)]
+        self.play(*servers[:4])
+        self.assertEqual(len(self.new_dests()), 4)      # not an app you allowed: every one shows
+        self.svc.trust_pair(list(self.svc.pairs_by_id)[-1])
+        self.play(*servers[4:])
+        self.assertEqual(len(self.new_dests()), 3)      # the fourth you trusted, the rest are normal
+        self.play("9.9.9.9")                            # another network: new
+        self.play("8.8.100.1", host="site.example.net") # one with a name: new
+        self.svc.feeds.listed = lambda host, ip: "spamhaus" if ip == "8.8.200.1" else ""
+        self.play("8.8.200.1")                          # a known-bad one: flagged
+        self.assertEqual(self.new_dests(),
+                         ["8.8.1.0/24", "8.8.2.0/24", "8.8.200.0/24", "8.8.3.0/24", "9.9.9.0/24", "example.net"])
+        self.play("8.8.201.1")                          # and now this network isn't waved through any more
+        self.assertIn("8.8.201.0/24", self.new_dests())
+
+    def test_a_blocked_server_ends_it_too(self):
+        self.svc.feeds.owner = lambda ip: ("Cloud", 1)
+        self.play("8.8.1.1", "8.8.2.1", "8.8.3.1")
+        game = self.app("game")
+        self.svc.approve(game)
+        self.assertEqual(self.svc.block(game.id, "8.8.2.0/24"), "")
+        self.play("8.8.4.1")
+        self.assertIn("8.8.4.0/24", self.new_dests())
+
+    def test_tidying_clears_what_would_not_be_new_today(self):
+        self.svc.feeds.owner = lambda ip: ("Cloud", 1)
+        self.play("8.8.1.1", "8.8.2.1", "8.8.3.1", "8.8.4.1", "8.8.5.1")
+        self.svc.record(time.time(), conn(host="", ip="127.0.0.1"), "allow")
+        local = self.svc.pairs[(self.app("curl").id, "this PC")]
+        local.state = "new"                             # stored by an earlier version
+        self.svc.approve(self.app("game"))
+        self.assertEqual(self.svc.tidy_new(time.time()), 3)
+        self.assertEqual(self.new_dests(), ["8.8.1.0/24", "8.8.2.0/24", "8.8.3.0/24"])
 
     def test_older_database_learns_what_you_trusted(self):
         self.svc.db.close()

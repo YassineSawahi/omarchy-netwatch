@@ -26,7 +26,9 @@ window. Its plugin ID, service and files go by its working name, `netwatch`.
 - **New**: places an app has never connected to before, once Connection Guard has
   spent 3 days learning what's normal on your PC. Trust one place, trust an
   app to go anywhere, or mark everything seen. Untouched items count as normal
-  after a week, except those that look wrong.
+  after a week, except those that look wrong. What never leaves this PC
+  (loopback, looking for devices nearby, Docker's published ports) isn't
+  listed here, only in Activity.
 - **Listening**: the ports programs on this PC wait on, and who can reach
   them according to ufw (only this PC, your network, your tailnet, everyone).
 - **Blocked**: every block, how often it stopped something, and **Pause all**,
@@ -49,6 +51,11 @@ window. Its plugin ID, service and files go by its working name, `netwatch`.
     project), new ones from there start without asking. Blocking anything
     from that folder takes the trust back. Wide folders (your home folder,
     `/usr/bin`, `~/.local/bin`) never get it.
+  - Containers work the same way by image: after you allow two programs from
+    one image, new containers of it start without asking. That includes
+    general images such as `python:3.14`, whatever they run.
+  - Once an app you allowed uses three unnamed servers of one network (a game,
+    usually), more servers there don't show up as new.
   - **Quiet for 1 h** on any card holds the cards back for an hour; new
     things wait in the New tab.
   - Places on a known-bad list, and programs running from `/tmp`, Downloads
@@ -75,7 +82,8 @@ omarchy plugin add https://github.com/YassineSawahi/omarchy-netwatch --enable
    Connection Guard's private folder in `/run/user/<you>/`, and `DefaultAction` is
    set to `allow`: anything no rule covers gets through, so nothing stalls
    while Connection Guard isn't running. OpenSnitch is enabled at boot and restarted.
-   Each file is copied beside itself as `*.netwatch-orig` first.
+   What it changes is noted, with the old values, in `netwatch-changes.json`
+   there. Each file is also copied beside itself as `*.netwatch-orig` first.
 2. If Docker is installed (or with `--docker`), adds two rules to
    `/etc/opensnitchd/system-fw.json` that hand new connections leaving Docker
    networks to OpenSnitch, and turns on `InterceptUnknown`, so containers show
@@ -172,14 +180,22 @@ omarchy-shell io.github.yassinesawahi.netwatch resumeBlocking
 ## Remove
 
 ```bash
-~/.config/omarchy/plugins/io.github.yassinesawahi.netwatch/uninstall.sh         # OpenSnitch keeps running, as it was
+~/.config/omarchy/plugins/io.github.yassinesawahi.netwatch/uninstall.sh         # OpenSnitch keeps running, without its changes
 ~/.config/omarchy/plugins/io.github.yassinesawahi.netwatch/uninstall.sh --stop  # and stop OpenSnitch too
 omarchy plugin remove io.github.yassinesawahi.netwatch
 ```
 
-`uninstall.sh` stops the service, puts OpenSnitch's settings back from the
-`*.netwatch-orig` copies and deletes Connection Guard's block rules. Your records
-stay until you delete `~/.local/state/io.github.yassinesawahi.netwatch`.
+`uninstall.sh` stops the service, undoes Connection Guard's own changes to
+OpenSnitch and deletes its block rules:
+
+- A setting goes back to its old value only if it still holds the one Connection
+  Guard gave it. If you changed it since, yours stays.
+- Only Connection Guard's two Docker rules leave the firewall file, and only if
+  they weren't edited. Everything else in both files stays as you have it.
+
+Anything it leaves alone is listed, along with a copy of the file from before
+Connection Guard (`*.before-connection-guard`). Your records stay until you
+delete `~/.local/state/io.github.yassinesawahi.netwatch`.
 
 ## License
 

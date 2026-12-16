@@ -14,15 +14,23 @@ apply touches only /etc/opensnitchd:
   - system-fw.json, only with --docker: two forward-chain rules hand new
     connections leaving Docker networks to OpenSnitch, so containers show up.
   - opensnitchd is enabled at boot and restarted.
-The first time, each file is copied beside itself as *.netwatch-orig.
+Each setting it changes is noted with its old and new value in
+netwatch-changes.json, and the first time each file is also copied beside itself
+as *.netwatch-orig, for you to look at.
 
-restore puts those copies back, deletes the rules Connection Guard made (blocks and
-temporary holds, rules/netwatch-*.json) and restarts opensnitchd.
+restore undoes those changes and nothing else, then restarts opensnitchd:
+  - a setting goes back only if it still holds the value Connection Guard gave it;
+  - the two forward-chain rules go, unless one was edited since;
+  - Connection Guard's own rules (rules/netwatch-block-<n>.json and
+    rules/netwatch-hold-<n>.json) are deleted.
+Whatever you changed since stays as it is, and restore says so. The copies are
+never put back over the files.
 """
 
 import json
 import os
 import pwd
+import re
 import subprocess
 import sys
 import tempfile
@@ -32,8 +40,12 @@ ETC = "/etc/opensnitchd"
 CONFIG = os.path.join(ETC, "default-config.json")
 FIREWALL = os.path.join(ETC, "system-fw.json")
 RULES = os.path.join(ETC, "rules")
+CHANGES = os.path.join(ETC, "netwatch-changes.json")
 ORIG = ".netwatch-orig"
+KEPT = ".before-connection-guard"
 MARK = "netwatch: "
+OUR_RULE_FILE = re.compile(r"netwatch-(block|hold)-\d+\.json")
+MISSING = object()   # a setting that isn't in the file
 
 
 def caller_uid():
@@ -51,7 +63,13 @@ def caller_uid():
 
 def read(path):
     with open(path, encoding="utf-8") as f:
-        return json.load(f)
+        try:
+            data = json.load(f)
+        except ValueError as error:
+            sys.exit("%s can't be read (%s); nothing was changed." % (path, error))
+    if not isinstance(data, dict):
+        sys.exit("%s isn't what OpenSnitch writes; nothing was changed." % path)
+    return data
 
 
 def write(path, data):
@@ -60,7 +78,7 @@ def write(path, data):
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".netwatch-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=4)
+            json.dump(data, f, indent=4, ensure_ascii=False)
             f.write("\n")
             f.flush()
             os.fsync(f.fileno())
@@ -113,18 +131,129 @@ def forward_chain(fw):
     return None
 
 
+def is_marked(rule):
+    return isinstance(rule, dict) and str(rule.get("Description") or "").startswith(MARK)
+
+
+def as_made(rule):
+    """One of our firewall rules, matching what we wrote. OpenSnitch may add fields (UUID) or
+    renumber it, and one you only switched off is still ours."""
+    def what(r):
+        return [r.get(k) or "" for k in ("Description", "Parameters", "Expressions", "Target", "TargetParameters")]
+    return any(what(rule) == what(made) for made in DOCKER_RULES)
+
+
 def set_docker_rules(fw, on):
+    """Add our forward-chain rules, or take them out. One that was edited stays as it is.
+    -> (changed, descriptions of the edited ones)"""
     chain = forward_chain(fw)
     if chain is None:
         if on:
             sys.exit("%s has no inet filter forward chain; containers can't be added." % FIREWALL)
-        return False
-    rules = [r for r in chain.get("Rules") or [] if not str(r.get("Description", "")).startswith(MARK)]
+        return False, []
+    before = chain.get("Rules") or []
+    edited = [r for r in before if is_marked(r) and not as_made(r)]
     if on:
-        rules = list(DOCKER_RULES) + rules
-    changed = rules != (chain.get("Rules") or [])
+        there = {r["Description"] for r in before if is_marked(r)}
+        rules = [r for r in DOCKER_RULES if r["Description"] not in there] + before
+    else:
+        rules = [r for r in before if not is_marked(r) or r in edited]
+    if rules == before:
+        return False, [r["Description"] for r in edited]
     chain["Rules"] = rules
-    return changed
+    return True, [r["Description"] for r in edited]
+
+
+def get(config, name):
+    for part in name.split("."):
+        if not isinstance(config, dict) or part not in config:
+            return MISSING
+        config = config[part]
+    return config
+
+
+def put(config, name, value):
+    *parents, last = name.split(".")
+    for part in parents:
+        if not isinstance(config.get(part), dict):
+            config[part] = {}
+        config = config[part]
+    if value is MISSING:
+        config.pop(last, None)
+    else:
+        config[last] = value
+
+
+def shown(value):
+    return "not set" if value is MISSING else json.dumps(value)
+
+
+def our_address(uid):
+    return "unix:///run/user/%d/%s/osui.sock" % (uid, APP_ID)
+
+
+def recorded(config, fw, uid):
+    """The settings we changed: {name: {"set": ours, "was": before}}. No "was": it wasn't there
+    before. No "set": it did change, but who changed it isn't known."""
+    if os.path.exists(CHANGES):
+        settings = read(CHANGES).get("settings")
+        if not isinstance(settings, dict) or not all(isinstance(e, dict) for e in settings.values()):
+            sys.exit("%s isn't what Connection Guard writes; nothing was changed." % CHANGES)
+        return settings
+    if not os.path.exists(CONFIG + ORIG):
+        return {}
+    # Version 1.0.0 kept a copy of the file, not a list of changes.
+    before = read(CONFIG + ORIG)
+    chain = (forward_chain(fw) if fw else None) or {}
+    ours = {"Server.Address": our_address(uid), "DefaultAction": "allow"}
+    if any(is_marked(r) for r in chain.get("Rules") or []):
+        ours["InterceptUnknown"] = True
+    changes = {}
+    for name in ("Server.Address", "DefaultAction", "InterceptUnknown"):
+        was, now = get(before, name), get(config, name)
+        if name in ours and was != ours[name]:
+            changes[name] = entry(was, ours[name])
+        elif name not in ours and was != now:
+            changes[name] = entry(was)
+    return changes
+
+
+def entry(was, ours=MISSING):
+    out = {}
+    if ours is not MISSING:
+        out["set"] = ours
+    if was is not MISSING:
+        out["was"] = was
+    return out
+
+
+def change(config, changes, name, value):
+    """Set one setting and note it. What it was before us stays noted through later runs."""
+    now, old = get(config, name), changes.get(name)
+    if old is not None and now == old.get("set", now):
+        if "set" in old:
+            old["set"] = value
+    elif now == value:
+        changes.pop(name, None)   # you have it that way yourself: not ours to undo
+    else:
+        changes[name] = entry(now, value)
+    put(config, name, value)
+
+
+def undo(config, changes, name):
+    """Put one setting back if it still holds our value. -> why it was left alone, or "" """
+    noted = changes.pop(name, None)
+    if noted is None:
+        return ""
+    now, was = get(config, name), noted.get("was", MISSING)
+    if now == was:
+        return ""
+    if "set" not in noted:
+        return "%s is %s and was %s before; it isn't known who changed it" % (name, shown(now), shown(was))
+    if now != noted["set"]:
+        return "%s was changed to %s since; it was %s before Connection Guard" % (name, shown(now), shown(was))
+    put(config, name, was)
+    return ""
 
 
 def systemctl(*args):
@@ -135,42 +264,76 @@ def apply(docker):
     uid = caller_uid()
     if not os.path.exists(CONFIG):
         sys.exit("%s is missing: install OpenSnitch first (omarchy pkg add opensnitch)." % CONFIG)
-    keep_original(CONFIG)
-    config = read(CONFIG)
-    config.setdefault("Server", {})["Address"] = "unix:///run/user/%d/%s/osui.sock" % (uid, APP_ID)
-    config["DefaultAction"] = "allow"
-    if docker:
-        config["InterceptUnknown"] = True
-    write(CONFIG, config)
-    if os.path.exists(FIREWALL):
-        keep_original(FIREWALL)
-        fw = read(FIREWALL)
-        if set_docker_rules(fw, docker):
-            write(FIREWALL, fw)
-    elif docker:
+    if docker and not os.path.exists(FIREWALL):
         sys.exit("%s is missing; containers can't be added." % FIREWALL)
+    config = read(CONFIG)
+    fw = read(FIREWALL) if os.path.exists(FIREWALL) else None
+    changes = recorded(config, fw, uid)
+    left = []
+    change(config, changes, "Server.Address", our_address(uid))
+    change(config, changes, "DefaultAction", "allow")
+    if docker:
+        change(config, changes, "InterceptUnknown", True)
+    else:
+        left.append(undo(config, changes, "InterceptUnknown"))
+    fw_changed, edited = set_docker_rules(fw, docker) if fw else (False, [])
+    keep_original(CONFIG)
+    write(CHANGES, {"note": "What Connection Guard changed in default-config.json; uninstall.sh undoes it.",
+                    "settings": changes})   # first: the old values must not get lost
+    write(CONFIG, config)
+    if fw_changed:
+        keep_original(FIREWALL)
+        write(FIREWALL, fw)
     systemctl("enable", "opensnitchd.service")
     systemctl("restart", "opensnitchd.service")   # a reload can miss a firewall change
     print("OpenSnitch now reports to Connection Guard%s." % (", containers included" if docker else ""))
+    report(left, edited)
+
+
+def report(left, edited):
+    """Say what was left alone. -> whether anything was"""
+    lines = ["%s: %s." % (CONFIG, why) for why in left if why]
+    lines += ['%s: the rule "%s" was edited since.' % (FIREWALL, description) for description in edited]
+    if lines:
+        print("Left as it is, for you to decide:")
+        for line in lines:
+            print("  - " + line)
+    return bool(lines)
 
 
 def restore():
-    caller_uid()
-    for path in (CONFIG, FIREWALL):
-        backup = path + ORIG
-        if os.path.exists(backup):
-            os.replace(backup, path)
-        elif path == FIREWALL and os.path.exists(path):
-            fw = read(path)
-            if set_docker_rules(fw, False):
-                write(path, fw)
+    uid = caller_uid()
+    config = read(CONFIG) if os.path.exists(CONFIG) else None
+    fw = read(FIREWALL) if os.path.exists(FIREWALL) else None
+    left, edited = [], []
+    if config is not None:
+        changes = recorded(config, fw, uid)
+        before = json.dumps(config)
+        left = [undo(config, changes, name) for name in list(changes)]
+        if json.dumps(config) != before:
+            write(CONFIG, config)
+    if fw is not None:
+        fw_changed, edited = set_docker_rules(fw, False)
+        if fw_changed:
+            write(FIREWALL, fw)
     if os.path.isdir(RULES):
         for name in os.listdir(RULES):
-            if name.startswith("netwatch-") and name.endswith(".json"):
+            if OUR_RULE_FILE.fullmatch(name):
                 os.unlink(os.path.join(RULES, name))
+    if os.path.exists(CHANGES):
+        os.unlink(CHANGES)
     if subprocess.run(["systemctl", "is-active", "--quiet", "opensnitchd.service"]).returncode == 0:
         systemctl("restart", "opensnitchd.service")
-    print("OpenSnitch is back to its own settings; Connection Guard's rules are gone.")
+    print("Connection Guard's changes to OpenSnitch are undone and its rules are gone.")
+    conflicts = report(left, edited)
+    for path in (CONFIG, FIREWALL):
+        if not os.path.exists(path + ORIG):
+            continue
+        if conflicts:
+            os.replace(path + ORIG, path + KEPT)   # renamed: a later install starts from today's file
+            print("    Before Connection Guard it was: %s" % (path + KEPT))
+        else:
+            os.unlink(path + ORIG)
 
 
 def main(argv):

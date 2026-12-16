@@ -78,6 +78,8 @@ RECENT_SECONDS = 15 * 60         # the Activity tab
 NEW_LIST_SECONDS = 7 * 86400     # the New tab; untouched items older than this count as normal
 PAIR_KEEP_SECONDS = 30 * 86400   # forget app-to-destination pairs not seen for this long
 APP_KEEP_SECONDS = 90 * 86400
+UNNAMED_KEEP_SECONDS = 86400     # a container known only by its address: Docker soon gives that to another
+SERVERS_SHOWN = 3                # unnamed servers of one network an allowed app shows as new; more are normal
 PING_STALE = 10                  # seconds without a ping before the daemon counts as gone
 RECENT_MAX = 6000
 SEEN_KEYS_MAX = 20000
@@ -133,11 +135,16 @@ PROTECTED = {"tailscaled", "tailscale", "networkmanager", "nm-dispatcher", "syst
              "systemd-networkd", "dhcpcd", "quickshell", "qs", "opensnitchd", "claude"}
 PROTECTED_NAMES = {"Claude Code", "Tailscale", "NetworkManager", "DNS resolver"}
 LOCAL_DESTS = {"this PC", "localhost"}
+DOCKER_PROXY = "/usr/bin/docker-proxy"   # carries a published port from this PC into its container
 SENT_KEEP = 200
 
 DOCKER_SOCK = "/var/run/docker.sock"
 CONTAINERS_REFRESH = 300     # read Docker's list of running containers this often anyway...
 CONTAINERS_RETRY = 5         # ...and at most this often when a connection's container isn't on it
+UNNAMED = "container at "    # one that was gone before Docker could name it, by its address
+IPS_REFRESH = 60             # read this PC's own addresses this often anyway,
+IPS_RETRY = 2                # ...at most this often again for an address that isn't one of them,
+IPS_GRACE = 60               # ...and for this long after one went, what came from it was still this PC
 
 HOLD_PREFIX = "netwatch-hold-"
 QUESTION_SECONDS = 15        # how long a card waits before it lets the program through
@@ -379,6 +386,22 @@ def dest_of(host, ip):
         return str(addr)
     prefix = 24 if addr.version == 4 else 48
     return str(ipaddress.ip_network("%s/%d" % (addr, prefix), strict=False))
+
+
+def stays_here(path, host, ip, dest):
+    """Never leaves this PC or its own network: loopback, looking for devices nearby
+    (multicast, broadcast), Docker carrying a published port into a container."""
+    if dest in LOCAL_DESTS:
+        return True
+    if host:
+        return False
+    try:
+        addr = ipaddress.ip_address(ip.split("%")[0])
+    except ValueError:
+        return False
+    if addr.is_multicast or str(addr) == "255.255.255.255":
+        return True
+    return path == DOCKER_PROXY and addr.is_private
 
 
 # ---------------------------------------------------------------- what is listening
@@ -1231,6 +1254,11 @@ class Netwatch:
         for row in self.db.execute(
                 "SELECT id,key,name,path,uid,first_seen,last_seen,hits,trust_all,container,folder,approved FROM apps"):
             app = App(*row)
+            if app.folder.startswith("container:" + UNNAMED):
+                # Kept by earlier versions: trust for whichever container has that address now.
+                app.folder, app.dirty = "", True
+                if app.approved == "folder":
+                    app.approved = ""
             self.apps[app.key] = app
             self.apps_by_id[app.id] = app
         for row in self.db.execute(
@@ -1292,6 +1320,8 @@ class Netwatch:
         self.question_times = deque()
         self.unanswered = {}                   # (app key, dest) -> when a question about it ran out
         self.local_ips, self.local_ips_at = set(), 0.0
+        self.foreign_ips = {}       # source address -> when it was last found not to be this PC's
+        self.gone_ips = {}          # an address this PC had -> when it was last seen on it
         self.containers, self.container_ips, self.container_names = {}, {}, {}
         self.containers_tried, self.containers_error = 0.0, ""
         self.pid_container = {}     # pid -> container id, noted while the process still runs
@@ -1399,12 +1429,29 @@ class Netwatch:
         if addr.is_loopback or addr.is_link_local or addr.is_unspecified:
             return False   # never routed: always this PC's own (avahi on a new bridge's fe80 address)
         now = time.time()
-        if now - self.local_ips_at > 60:
-            self.local_ips, self.local_ips_at = local_addresses(), now
-        if src not in self.local_ips and src not in self.container_ips and now - self.local_ips_at > 2:
-            # Perhaps an address this PC got since the last look, like a Docker network made a moment ago.
-            self.local_ips, self.local_ips_at = local_addresses(), now
-        return src not in self.local_ips
+        if now - self.local_ips_at > IPS_REFRESH:
+            self.read_local_ips(now)
+        if src in self.local_ips:
+            return False
+        if src in self.container_ips:
+            return True
+        if now - self.foreign_ips.get(src, 0) > IPS_RETRY:
+            # Perhaps one this PC got since the last look, however recent: the network coming
+            # up at boot, a Docker network made a moment ago. Whatever it was sent from is there now.
+            self.read_local_ips(now)
+            if src in self.local_ips:
+                return False
+            if len(self.foreign_ips) > 1000:
+                self.foreign_ips.clear()
+            self.foreign_ips[src] = now
+        return now - self.gone_ips.get(src, 0) > IPS_GRACE
+
+    def read_local_ips(self, now):
+        found = local_addresses()
+        for ip in self.local_ips - found:
+            self.gone_ips[ip] = now
+        self.gone_ips = {ip: at for ip, at in self.gone_ips.items() if now - at <= IPS_GRACE}
+        self.local_ips, self.local_ips_at = found, now
 
     def container_of(self, c):
         """The running container a forwarded connection came from: by its process's cgroup
@@ -1428,7 +1475,7 @@ class Netwatch:
         if not self.forwarded(c):
             return key, name, anywhere, ""
         info = self.container_of(c)
-        where = info["name"] if info else "container at %s" % self.source_ip(c)
+        where = info["name"] if info else UNNAMED + self.source_ip(c)
         if path:
             return clip("ctr:%s %s" % (where, key), 600), clip("%s: %s" % (where, name), 80), anywhere, where
         return clip("ctr:%s" % where, 600), clip(where, 80), False, where   # its process wasn't found
@@ -1494,8 +1541,8 @@ class Netwatch:
             if key not in self.approvals and len(self.to_approve) < 200:
                 self.to_approve[app.id] = ([clean(a, 512) for a in list(c.process_args)[:16]],
                                            clean(getattr(c, "process_cwd", ""), 512))
-        elif not app.folder:
-            folder = self.folder_for(c, container)   # an app from before folders were kept
+        elif not app.folder or app.folder.startswith("container:"):
+            folder = self.folder_for(c, container)   # an app from before folders, or images, were kept
             if folder:
                 app.folder = folder
         app.last_seen = max(app.last_seen, ts)
@@ -1510,9 +1557,11 @@ class Netwatch:
         # An app trusted to go anywhere keeps no destinations, except one on a known-bad list.
         pair = self.pairs.get((app.id, dest))
         if pair is None and (not app.trust_all or listed):
-            learning = ts < self.learned_until(container, app)
-            pair = self.add_pair(app, dest, ts, host, ip, port, proto,
-                                 "known" if learning else "new", odd_reason(path))
+            odd = odd_reason(path)
+            normal = ts < self.learned_until(container, app) or (
+                not listed and not odd and (stays_here(path, host, ip, dest)
+                                            or self.one_more_server(app, host, ip)))
+            pair = self.add_pair(app, dest, ts, host, ip, port, proto, "known" if normal else "new", odd)
             if pair.state == "new" and pair.odd and not listed:
                 self.warn(app, pair)
         elif pair is not None:
@@ -1584,7 +1633,11 @@ class Netwatch:
         self.tidy_new(now)
         self.unanswered = {k: t for k, t in self.unanswered.items() if t >= now - REASK_SECONDS}
         old_pairs = [p for p in self.pairs_by_id.values() if p.last_seen < now - PAIR_KEEP_SECONDS]
-        old_apps = [a for a in self.apps_by_id.values() if a.last_seen < now - APP_KEEP_SECONDS]
+        blocked = {(b.path, b.container) for b in self.blocks_by_id.values()}
+        old_apps = [a for a in self.apps_by_id.values()
+                    if a.last_seen < now - APP_KEEP_SECONDS
+                    or (a.container.startswith(UNNAMED) and a.last_seen < now - UNNAMED_KEEP_SECONDS
+                        and (a.path, a.container) not in blocked)]
         gone = {a.id for a in old_apps}
         old_pairs += [p for p in self.pairs_by_id.values() if p.app_id in gone and p not in old_pairs]
         for pair in old_pairs:
@@ -1724,16 +1777,44 @@ class Netwatch:
         verdict = self.verdicts.get((pair.app_id, pair.dest)) or {}
         return bool(pair.odd or pair.listed or verdict.get("level") == "bad")
 
+    def one_more_server(self, app, host, ip, before=None):
+        """A game's servers: an app you allowed already uses SERVERS_SHOWN unnamed ones of the
+        same network, with nothing against any of them. before: only those seen before this pair."""
+        if host or app.approved != "you":
+            return False
+        network = self.network_of(host, ip)
+        if not network:
+            return False
+        seen = [p for p in self.pairs_by_id.values()
+                if p.app_id == app.id and (before is None or p.id < before)
+                and self.network_of(p.host, p.ip) == network]
+        return len(seen) >= SERVERS_SHOWN and not any(
+            self.stays_new(p) or self.block_of(app.path, p.dest, app.container) for p in seen)
+
+    def network_of(self, host, ip):
+        """The network (AS number) of a public address that has no name; 0 for anything else."""
+        try:
+            if host or not ipaddress.ip_address(ip).is_global:
+                return 0
+        except ValueError:
+            return 0
+        return self.feeds.owner(ip)[1]
+
     def tidy_new(self, now):
-        """New items nobody acted on for a week, with nothing found against them, count as normal."""
-        old = [p for p in self.pairs_by_id.values()
-               if p.state == "new" and p.first_seen < now - NEW_LIST_SECONDS and not self.stays_new(p)]
-        for pair in old:
+        """New items nobody acted on for a week, with nothing found against them, count as normal.
+        So does what wouldn't be stored as new today."""
+        def normal(p):
+            app = self.apps_by_id.get(p.app_id)
+            return p.first_seen < now - NEW_LIST_SECONDS or (app is not None and (
+                stays_here(app.path, p.host, p.ip, p.dest) or self.one_more_server(app, p.host, p.ip, p.id)))
+        tidied = [p for p in self.pairs_by_id.values()
+                  if p.state == "new" and not self.stays_new(p) and normal(p)]
+        for pair in tidied:
             pair.state, pair.dirty = "known", True
-        if old:
+        if tidied:
             self.flush()
-            log("%d New items older than a week count as normal now" % len(old))
-        return len(old)
+            log("%d New items count as normal now" % len(tidied))
+        return len(tidied)
 
     def view_new(self):
         now = time.time()
@@ -2124,7 +2205,13 @@ class Netwatch:
 
     def folder_for(self, c, container):
         if container:
-            return clip("container:" + container, 400)
+            # What it was made from: the next container of that image is the same programs again.
+            # One without a name is only an address, which the next container may get.
+            if container.startswith(UNNAMED):
+                return ""
+            image = self.image_of(container)
+            named = image and not _IMAGE_ID.fullmatch(image)
+            return clip("image:" + image if named else "container:" + container, 400)
         return program_folder(clean(c.process_path, 512), c.process_args, clean(getattr(c, "process_cwd", ""), 512))
 
     def folder_trusted(self, folder):

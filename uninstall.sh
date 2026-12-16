@@ -1,9 +1,11 @@
 #!/bin/bash
-# Undo install.sh: stop the service, put OpenSnitch back as it was and delete
-# the block rules Connection Guard made. Connection Guard's own records stay in
+# Undo install.sh: stop the service, undo what Connection Guard changed in
+# OpenSnitch's settings and delete the block rules it made. What you changed in
+# OpenSnitch since then stays, and it says so if one of its own changes can't be
+# undone because of that. Connection Guard's records stay in
 # ~/.local/state/io.github.yassinesawahi.netwatch until you delete them.
 #
-#   uninstall.sh            OpenSnitch keeps running, with its own settings back
+#   uninstall.sh            OpenSnitch keeps running, without Connection Guard's changes
 #   uninstall.sh --stop     also stop OpenSnitch and don't start it at boot
 set -euo pipefail
 
@@ -30,7 +32,7 @@ run_root() {
   fi
 }
 
-reason="Connection Guard is putting OpenSnitch back as it was"
+reason="Connection Guard is undoing its changes to OpenSnitch"
 run_root /usr/bin/python3 -I "$here/backend/opensnitch_setup.py" restore
 if [[ $stop == yes ]]; then
   reason="Connection Guard is stopping OpenSnitch"
