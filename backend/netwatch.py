@@ -586,7 +586,8 @@ CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS apps(
   id INTEGER PRIMARY KEY, key TEXT UNIQUE NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL,
   uid INTEGER, first_seen INTEGER, last_seen INTEGER, hits INTEGER DEFAULT 0,
-  trust_all INTEGER DEFAULT 0, container TEXT DEFAULT '', folder TEXT DEFAULT '', approved TEXT DEFAULT '');
+  trust_all INTEGER DEFAULT 0, container TEXT DEFAULT '', folder TEXT DEFAULT '', approved TEXT DEFAULT '',
+  online INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS pairs(
   id INTEGER PRIMARY KEY, app_id INTEGER NOT NULL, dest TEXT NOT NULL,
   first_seen INTEGER, last_seen INTEGER, hits INTEGER DEFAULT 0,
@@ -605,16 +606,17 @@ CREATE TABLE IF NOT EXISTS verdicts(
 
 class App:
     __slots__ = ("id", "key", "name", "path", "uid", "first_seen", "last_seen", "hits", "trust_all", "container",
-                 "folder", "approved", "dirty")
+                 "folder", "approved", "online", "dirty")
 
     def __init__(self, id, key, name, path, uid, first_seen, last_seen, hits, trust_all, container="",
-                 folder="", approved=""):
+                 folder="", approved="", online=0):
         self.id, self.key, self.name, self.path, self.uid = id, key, name, path, uid
         self.first_seen, self.last_seen, self.hits, self.trust_all = first_seen, last_seen, hits, trust_all
         self.container = container or ""   # the Docker container it runs in; "" for this PC
         self.folder = folder or ""         # where it comes from, for learning trusted folders
         # "you": you allowed or trusted it; "blocked": you blocked it; "signed" / "folder": let start unasked
         self.approved = approved or ""
+        self.online = online               # has connected past this PC and its own network (see stays_here)
         self.dirty = False
 
 
@@ -1237,6 +1239,9 @@ class Netwatch:
             for app_id, path in self.db.execute("SELECT id, path FROM apps WHERE container=''").fetchall():
                 if not _INTERPRETER.match(os.path.basename(path)):
                     self.db.execute("UPDATE apps SET folder=? WHERE id=?", (program_folder(path, [path], ""), app_id))
+        online_unknown = "online" not in [c[1] for c in self.db.execute("PRAGMA table_info(apps)")]
+        if online_unknown:
+            self.db.execute("ALTER TABLE apps ADD COLUMN online INTEGER DEFAULT 1")
         if "container" not in [c[1] for c in self.db.execute("PRAGMA table_info(blocks)")]:
             self.db.executescript("""
                 ALTER TABLE blocks RENAME TO blocks_old;
@@ -1252,7 +1257,8 @@ class Netwatch:
         self.apps, self.apps_by_id = {}, {}
         self.pairs, self.pairs_by_id = {}, {}
         for row in self.db.execute(
-                "SELECT id,key,name,path,uid,first_seen,last_seen,hits,trust_all,container,folder,approved FROM apps"):
+                "SELECT id,key,name,path,uid,first_seen,last_seen,hits,trust_all,container,folder,approved,online"
+                " FROM apps"):
             app = App(*row)
             if app.folder.startswith("container:" + UNNAMED):
                 # Kept by earlier versions: trust for whichever container has that address now.
@@ -1268,6 +1274,8 @@ class Netwatch:
             if pair.app_id in self.apps_by_id:
                 self.pairs[(pair.app_id, pair.dest)] = pair
                 self.pairs_by_id[pair.id] = pair
+        if online_unknown:
+            self.work_out_online()
         found = self.db.execute("SELECT value FROM meta WHERE key='first_event'").fetchone()
         self.first_event = float(found[0]) if found else 0.0
         found = self.db.execute("SELECT value FROM meta WHERE key='containers_since'").fetchone()
@@ -1554,13 +1562,15 @@ class Netwatch:
         proto = clean(c.protocol, 8)
         dest = dest_of(host, ip)
         listed = self.feeds.listed(host, ip)
+        stays = stays_here(path, host, ip, dest)
+        if not stays:
+            app.online = 1
         # An app trusted to go anywhere keeps no destinations, except one on a known-bad list.
         pair = self.pairs.get((app.id, dest))
         if pair is None and (not app.trust_all or listed):
             odd = odd_reason(path)
             normal = ts < self.learned_until(container, app) or (
-                not listed and not odd and (stays_here(path, host, ip, dest)
-                                            or self.one_more_server(app, host, ip)))
+                not listed and not odd and (stays or self.one_more_server(app, host, ip)))
             pair = self.add_pair(app, dest, ts, host, ip, port, proto, "known" if normal else "new", odd)
             if pair.state == "new" and pair.odd and not listed:
                 self.warn(app, pair)
@@ -1590,8 +1600,8 @@ class Netwatch:
 
     def add_app(self, key, name, path, uid, ts, anywhere, container="", folder="", approved=""):
         cur = self.db.execute(
-            "INSERT INTO apps(key,name,path,uid,first_seen,last_seen,hits,trust_all,container,folder,approved)"
-            " VALUES(?,?,?,?,?,?,0,?,?,?,?)",
+            "INSERT INTO apps(key,name,path,uid,first_seen,last_seen,hits,trust_all,container,folder,approved,online)"
+            " VALUES(?,?,?,?,?,?,0,?,?,?,?,0)",
             (key, name, path, uid, int(ts), int(ts), 1 if anywhere else 0, container, folder, approved))
         app = App(cur.lastrowid, key, name, path, uid, int(ts), int(ts), 0, 1 if anywhere else 0, container,
                   folder, approved)
@@ -1613,8 +1623,9 @@ class Netwatch:
         apps = [a for a in self.apps_by_id.values() if a.dirty]
         pairs = [p for p in self.pairs_by_id.values() if p.dirty]
         if apps:
-            self.db.executemany("UPDATE apps SET last_seen=?,hits=?,trust_all=?,folder=?,approved=? WHERE id=?",
-                                [(int(a.last_seen), a.hits, a.trust_all, a.folder, a.approved, a.id) for a in apps])
+            self.db.executemany(
+                "UPDATE apps SET last_seen=?,hits=?,trust_all=?,folder=?,approved=?,online=? WHERE id=?",
+                [(int(a.last_seen), a.hits, a.trust_all, a.folder, a.approved, a.online, a.id) for a in apps])
         if pairs:
             self.db.executemany(
                 "UPDATE pairs SET last_seen=?,hits=?,host=?,ip=?,port=?,proto=?,state=?,reviewed=?,listed=? WHERE id=?",
@@ -2193,6 +2204,24 @@ class Netwatch:
             until = max(until, app.first_seen + APPROVED_LEARN_SECONDS)
         return until
 
+    def work_out_online(self):
+        """For a database from before it was kept: an app whose every stored destination stays here
+        hasn't been online. One without any (anywhere, or forgotten since) may well have been."""
+        stays = {}
+        for p in self.pairs_by_id.values():
+            here = stays_here(self.apps_by_id[p.app_id].path, p.host or "", p.ip or "", p.dest)
+            stays[p.app_id] = stays.get(p.app_id, True) and here
+        for app in self.apps.values():
+            app.online = 0 if stays.get(app.id) and not app.trust_all else 1
+        self.db.executemany("UPDATE apps SET online=? WHERE id=?", [(a.online, a.id) for a in self.apps.values()])
+        self.db.commit()
+
+    @staticmethod
+    def never_online(app):
+        """Known, but only for talking to this PC: going online is still a first. Your OK for what
+        it did here doesn't cover that, unless you trusted it to go anywhere."""
+        return not app.online and not (app.trust_all and app.approved == "you")
+
     def app_is_new(self, app):
         return bool(self.first_event) and app.first_seen >= self.learned_until(app.container, app)
 
@@ -2257,11 +2286,18 @@ class Netwatch:
         return "signed" if await self.signed_package(program) else ""
 
     async def approval_for(self, c):
-        """Worked out once per program never seen before, before its first connection goes through."""
+        """Worked out before a program's first connection goes through, and again before its first one
+        online: its folder may have come to be trusted in between."""
         key, _name, _anywhere, container = self.who(c)
-        if key in self.apps or key in self.approvals:
-            return self.approvals.get(key, "")
         path = clean(c.process_path, 512)
+        app = self.apps.get(key)
+        if app is None:
+            if key in self.approvals:
+                return self.approvals[key]
+        else:
+            host, ip = clean_host(c.dst_host), clean(c.dst_ip, 64)
+            if not self.never_online(app) or stays_here(path, host, ip, dest_of(host, ip)):
+                return self.approvals.get(key, "")
         reason = await self.work_out_approval(path, c.process_args, clean(getattr(c, "process_cwd", ""), 512),
                                               container, self.folder_for(c, container))
         if len(self.approvals) > 500:
@@ -2294,7 +2330,7 @@ class Netwatch:
 
     def question_for(self, c):
         """Hold this connection and ask about it? The question, or None to let it through.
-        Asked: a program never seen before, and any program going to a place on a known-bad list."""
+        Asked: a program going online for the first time, and any going to a place on a known-bad list."""
         now = time.time()
         if not self.asks_active(now) or not any(cl.popups for cl in self.clients):
             return None
@@ -2310,18 +2346,19 @@ class Netwatch:
                 return None
         host, ip = clean_host(c.dst_host), clean(c.dst_ip, 64)
         dest = dest_of(host, ip)
-        if dest in LOCAL_DESTS:
+        if stays_here(path, host, ip, dest):
             return None
         listed = self.feeds.listed(host, ip)
         app = self.apps.get(key)
-        if app is None:
-            if container and now < self.learned_until(container):
-                return None   # the containers' first hour: learned, not asked
-            if self.approvals.get(key):
-                return None   # an official signed package's, or from a folder you trust
+        first = app is None or self.never_online(app)
+        if container and now < self.learned_until(container):
+            first = False   # the containers' first hour: learned, not asked
+        if self.approvals.get(key):
+            first = False   # an official signed package's, or from a folder you trust
+        if first:
             reason = "new"
         elif listed:
-            pair = self.pairs.get((app.id, dest))
+            pair = self.pairs.get((app.id, dest)) if app is not None else None
             if pair is not None and (pair.state == "trusted" or pair.reviewed):
                 return None
             reason = "listed"
@@ -2396,6 +2433,7 @@ class Netwatch:
             pair = self.add_pair(app, q["dest"], q["created"], q["host"], q["ip"], q["port"], q["proto"],
                                  "known" if learning else "new", q["odd"])
             pair.listed, pair.dirty = q["listed"], True
+        app.online, app.dirty = 1, True
         return app, pair
 
     def answer(self, qid, choice):

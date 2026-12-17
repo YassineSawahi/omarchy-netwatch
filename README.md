@@ -38,9 +38,10 @@ window. Its plugin ID, service and files go by its working name, `netwatch`.
   runs, and the button says so. Some programs can never be blocked: the
   network itself (NetworkManager, the DNS resolver, Tailscale), the shell,
   OpenSnitch and Claude Code.
-- **Question cards**: when a program goes online for the first time, or
-  anything heads somewhere on a known-bad list, a card at the top of the
-  screen asks: Allow, Block, Ask Claude, or Decide later. The program waits
+- **Question cards**: when a program goes online for the first time (talking
+  to this PC alone doesn't count), or anything heads somewhere on a known-bad
+  list, signed or trusted programs included, a card at the top of the screen
+  asks: Allow, Block, Ask Claude, or Decide later. The program waits
   meanwhile; with no answer it's let through after 15 seconds and stays in the
   New tab. Cards never take the keyboard, and never appear over a fullscreen
   window.

@@ -822,6 +822,56 @@ class Questions(unittest.TestCase):
             self.assertFalse(self.held(self.ask(c)), c)
         self.assertEqual(self.svc.summary()["questions"], [])
 
+    def test_a_program_that_only_talked_to_this_pc_is_asked_about_when_it_goes_online(self):
+        tool = "/opt/new/tool"
+        for c in (conn(path=tool, host="localhost", ip="127.0.0.1"),
+                  conn(path=tool, host="", ip="224.0.0.251", port=5353, proto="udp")):   # looks for devices nearby
+            self.assertFalse(self.held(self.ask(c)), c)
+            self.svc.record(time.time(), c, "allow")
+        self.assertTrue(self.held(self.ask(conn(path=tool, host="cdn.example.net"))))
+        [q] = self.svc.summary()["questions"]
+        self.assertEqual((q["reason"], q["appId"]), ("new", self.svc.apps[tool].id))
+        self.assertEqual(self.svc.answer(q["id"], "allow"), "")
+        # It has been online now, even if no event has said so yet: its other places go to the New tab.
+        self.assertFalse(self.held(self.ask(conn(path=tool, host="other.example.com"))))
+
+    def test_going_online_is_asked_about_once(self):
+        tool = "/opt/new/tool"
+        self.svc.record(time.time(), conn(path=tool, host="localhost", ip="127.0.0.1"), "allow")
+        self.assertTrue(self.held(self.ask(conn(path=tool, host="cdn.example.net"))))
+        self.svc.record(time.time(), conn(path=tool, host="cdn.example.net"), "deny", "netwatch-hold-1")
+        self.svc.lift_all()   # no answer
+        self.assertFalse(self.held(self.ask(conn(path=tool, host="other.example.com"))))
+
+    def test_ok_for_this_pc_is_not_ok_for_the_internet(self):
+        tool = "/opt/new/tool"
+        self.svc.record(time.time(), conn(path=tool, host="localhost", ip="127.0.0.1"), "allow")
+        app = self.svc.apps[tool]
+        self.svc.trust_pair(self.svc.pairs[(app.id, "localhost")].id)
+        self.assertEqual(app.approved, "you")
+        self.svc.set_trust_all(app.id, True)    # trusted to go anywhere: that covers it
+        self.assertFalse(self.held(self.ask(conn(path=tool, host="cdn.example.net"))))
+        self.svc.set_trust_all(app.id, False)
+        self.assertTrue(self.held(self.ask(conn(path=tool, host="cdn.example.net"))))
+
+    def test_a_browser_that_talked_to_this_pc_first_is_asked_about(self):
+        chrome = "/opt/google/chrome/chrome"
+        self.svc.record(time.time(), conn(path=chrome, host="localhost", ip="127.0.0.1"), "allow")
+        self.assertTrue(self.held(self.ask(conn(path=chrome, host="cdn.example.net"))))
+        self.svc.lift_all()
+        self.svc.record(time.time(), conn(path=chrome, host="cdn.example.net"), "allow")   # keeps no destinations
+        self.assertFalse(self.held(self.ask(conn(path=chrome, host="other.example.com"))))
+
+    def test_whether_it_has_been_online_survives_a_restart(self):
+        self.svc.record(time.time(), conn(path="/opt/a", host="localhost", ip="127.0.0.1"), "allow")
+        self.svc.record(time.time(), conn(path="/opt/b", host="cdn.example.net"), "allow")
+        self.svc.flush()
+        again = nw.Netwatch(PB)
+        try:
+            self.assertEqual([again.apps[p].online for p in ("/opt/a", "/opt/b")], [0, 1])
+        finally:
+            again.db.close()
+
     def test_a_script_is_held_by_process_not_interpreter(self):
         rule = self.ask(conn(path="/usr/bin/python3", args=["python3", "sync.py"], host="api.example.org"))
         self.assertEqual((rule.operator.operand, rule.operator.data), ("process.id", "42"))
@@ -1319,6 +1369,29 @@ class Calmer(unittest.TestCase):
         self.assertTrue(self.held(conn(path="/usr/bin/aurtool")))                   # an AUR build: asked
         self.assertTrue(self.held(script("save.py")))                                # a script of yours: asked
 
+    def test_signed_and_trusted_programs_that_talked_to_this_pc_first_still_start_without_a_card(self):
+        c = conn(path="/usr/bin/python3.14", args=["python3", "/usr/bin/yt-dlp", "URL"], host="localhost", ip="127.0.0.1")
+        self.svc.record(time.time(), c, "allow")
+        c.dst_host, c.dst_ip = "youtube.com", "203.0.113.9"
+        self.assertFalse(self.held(c))
+        early = script("early.py", pid=199)
+        early.dst_host, early.dst_ip = "localhost", "127.0.0.1"
+        self.assertFalse(self.held(early))
+        self.svc.record(time.time(), early, "allow")
+        for i, name in enumerate(("save.py", "osm-outline.py")):
+            self.assertTrue(self.held(script(name, pid=200 + i)))
+            self.answer_open("allow")
+        self.assertFalse(self.held(script("early.py", pid=199)))   # its folder came to be trusted meanwhile
+
+    def test_a_signed_or_trusted_program_going_somewhere_listed_is_asked_about(self):
+        self.svc.feeds.listed = lambda host, ip: "hagezi" if host.endswith("bad.example") else ""
+        c = conn(path="/usr/bin/python3.14", args=["python3", "/usr/bin/yt-dlp", "URL"], host="login.bad.example")
+        self.assertTrue(self.held(c))
+        [q] = self.svc.summary()["questions"]
+        self.assertEqual((q["reason"], q["listed"], q["appId"]), ("listed", "hagezi", 0))
+        self.assertEqual(self.svc.answer(q["id"], "block"), "")
+        self.assertEqual(len(self.svc.blocks_by_id), 1)
+
     def test_two_allowed_from_a_folder_and_it_is_trusted(self):
         for i, name in enumerate(("save.py", "outline.py")):
             self.assertTrue(self.held(script(name, pid=200 + i)))
@@ -1457,6 +1530,35 @@ class Calmer(unittest.TestCase):
         self.svc = nw.Netwatch(PB)
         self.assertEqual((self.svc.apps[adb].approved, self.svc.apps[adb].folder), ("you", os.path.dirname(adb)))
         self.assertEqual((self.svc.apps["/usr/bin/gh"].approved, self.svc.apps["/usr/bin/gh"].folder), ("", ""))
+
+
+class OnlineUpgrade(unittest.TestCase):
+    def test_older_database_works_out_who_has_been_online(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saved, nw.DB_PATH = nw.DB_PATH, os.path.join(tmp, "t.db")
+            svc = None
+            try:
+                nw.Netwatch(PB).db.close()
+                db = sqlite3.connect(nw.DB_PATH)
+                db.execute("ALTER TABLE apps DROP COLUMN online")   # as version 1.0.1 made it
+                for i, (name, anywhere) in enumerate((("local", 0), ("nearby", 0), ("out", 0), ("both", 0),
+                                                      ("forgotten", 0), ("browser", 1)), 1):
+                    db.execute("INSERT INTO apps(id,key,name,path,uid,first_seen,last_seen,trust_all)"
+                               " VALUES(?,?,?,?,1000,1,?,?)", (i, "/opt/" + name, name, "/opt/" + name, time.time(), anywhere))
+                for app, dest, host, ip in ((1, "this PC", None, None), (2, "224.0.0.0/24", "", "224.0.0.251"),
+                                            (3, "example.net", "cdn.example.net", "203.0.113.9"),
+                                            (4, "this PC", "", "127.0.0.1"), (4, "example.net", "example.net", "")):
+                    db.execute("INSERT INTO pairs(app_id,dest,first_seen,last_seen,host,ip,state)"
+                               " VALUES(?,?,1,?,?,?,'known')", (app, dest, time.time(), host, ip))
+                db.commit()
+                db.close()
+                for _ in range(2):   # worked out once, and kept without waiting for a flush
+                    svc = nw.Netwatch(PB)
+                    self.assertEqual({a.name: a.online for a in svc.apps.values()},
+                                     {"local": 0, "nearby": 0, "out": 1, "both": 1, "forgotten": 1, "browser": 1})
+                    svc.db.close()
+            finally:
+                nw.DB_PATH = saved
 
 
 def urllib_error():

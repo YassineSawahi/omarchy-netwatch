@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.yassinesawahi.netwatch",
   "name": "Connection Guard",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "Yassine Sawahi",
   "homepage": "https://github.com/YassineSawahi/omarchy-netwatch",
   "license": "MIT",
